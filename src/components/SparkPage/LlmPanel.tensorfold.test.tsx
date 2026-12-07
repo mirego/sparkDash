@@ -21,3 +21,23 @@ it("TensorFold labels completed effective prefill without claiming live throughp
   expect(container.textContent).toContain("Prefill · last completed");
   expect(container.textContent).toContain("Effective rate · includes cached tokens");
 });
+
+it("a TensorFold-reader front end shows the pool's free and total tokens in the KV tile", () => {
+  // Pico serves tensorfold:* counters through the same reader and does show the KV tile.
+  // A live idle reading: the fullest stream sits at 0% of its own window while kept
+  // prompt states hold the pool rows that the free figure leaves out.
+  const llm = {
+    ...makeSpark().metrics.llm[0],
+    backend: "pico" as const,
+    requestsRunning: 0,
+    kvCacheUsage: 0,
+    kvCacheUsageBasis: "stream" as const,
+    kvCacheTokens: 2_101_248,
+    kvCacheTokensAvailable: 1_433_600,
+  };
+  const { container } = render(<LlmPanel llm={llm} sparkId="fixture" llmPort={8888} llmHost={null} lanIp="127.0.0.1" />);
+  // Fork engine grid (not the upstream .sp-tile layout): value row + pool sub-line.
+  const cell = container.querySelector('[aria-label="KV Cache info"]')!.closest(".space-y-0\\.5")!;
+  expect(cell.textContent).toContain("0.0%");
+  expect(cell.textContent).toContain("1.4M free · 2.1M pool");
+});

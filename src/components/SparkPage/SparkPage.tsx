@@ -251,6 +251,14 @@ export function SparkPage({
           >
             TensorFold :8888
           </button>
+          <button
+            type="button"
+            title={t("page.infernix")}
+            onClick={() => void handleAddPort(8080)}
+            className="btn btn--sm"
+          >
+            Infernix :8080
+          </button>
         </div>
       </div>
     ) : (
@@ -329,7 +337,14 @@ export function SparkPage({
                 instead of starting below both columns. Stacked (below xl) it stays last. */}
             {metricsHistory && (
               <Item order={40}>
-                <HistoryPanel key={spark.id} sparkId={spark.id} kind={spark.kind} platform={spark.platform} temperatureUnit={temperatureUnit} />
+                <HistoryPanel
+                  key={spark.id}
+                  sparkId={spark.id}
+                  kind={spark.kind}
+                  platform={spark.platform}
+                  temperatureUnit={temperatureUnit}
+                  liveLlm={spark.online && llmOn ? metrics.llm : undefined}
+                />
               </Item>
             )}
           </div>

@@ -6,6 +6,7 @@ import type {
   AlertsResponse,
   ActivityEvent,
   ActivityEventsPage,
+  ApiError as ApiErrorBody,
   GpuClockPersistKind,
   EnergyHistory,
   MonthlyEnergy,
@@ -33,6 +34,7 @@ import type {
   ModelFleetResponse,
   OpencodeExportResponse,
   PiMonoExportResponse,
+  LlmInsightsResponse,
   MetricsHistoryRange,
   MetricsHistoryResponse,
   ModelDiscoveryResponse,
@@ -83,12 +85,14 @@ export class ApiError extends Error {
   readonly code: string | undefined;
   /** Set by delete routes when part of the work was done before the failure. */
   readonly partial: boolean;
-  constructor(message: string, status: number, code?: string, partial = false) {
+  readonly i18n?: ApiErrorBody["i18n"];
+  constructor(message: string, status: number, code?: string, partial = false, i18n?: ApiErrorBody["i18n"]) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
     this.partial = partial;
+    this.i18n = i18n;
   }
 }
 
@@ -106,12 +110,13 @@ export async function apiFetch<T>(path: string, opts?: RequestInit): Promise<T> 
   if (!res.ok) {
     // The server wants a token we do not have (or ours is stale): ask for one.
     if (res.status === 401) reportAuthRequired();
-    const body = await res.json().catch(() => ({ error: res.statusText }));
+    const body = await res.json().catch(() => ({ error: res.statusText })) as Partial<ApiErrorBody> | null;
     throw new ApiError(
-      body.error || `HTTP ${res.status}`,
+      body?.error || `HTTP ${res.status}`,
       res.status,
-      typeof body.code === "string" ? body.code : undefined,
-      body.partial === true
+      typeof body?.code === "string" ? body.code : undefined,
+      body?.partial === true,
+      body?.i18n,
     );
   }
   return res.json();
@@ -670,6 +675,7 @@ export function checkHermes(id: string): Promise<{ success: boolean }> {
 export interface PowerResult {
   success: boolean;
   message?: string;
+  i18n?: ApiErrorBody["i18n"];
   output?: string;
   mac?: string;
   broadcast?: string;
@@ -1232,8 +1238,27 @@ export function getGpuHistory(sparkId: string, windowMs: number): Promise<GpuHis
 }
 
 /** The 48 h / 30 d unit history (Settings → Metrics history; `{ enabled: false }` while off). */
-export function getUnitHistory(sparkId: string, range: MetricsHistoryRange): Promise<MetricsHistoryResponse> {
-  return apiFetch<MetricsHistoryResponse>(`/api/sparks/${encodeURIComponent(sparkId)}/history?range=${range}`);
+export function getUnitHistory(
+  sparkId: string,
+  range: MetricsHistoryRange,
+  withCounts = false
+): Promise<MetricsHistoryResponse> {
+  const counts = withCounts ? "&counts=1" : "";
+  return apiFetch<MetricsHistoryResponse>(
+    `/api/sparks/${encodeURIComponent(sparkId)}/history?range=${range}${counts}`
+  );
+}
+
+/** Queue/knee/cache insights for one LLM endpoint (`{ enabled: false }` while metrics history is off). */
+export function getLlmInsights(
+  sparkId: string,
+  port: number,
+  range: MetricsHistoryRange
+): Promise<LlmInsightsResponse> {
+  const params = new URLSearchParams({ port: String(port), range });
+  return apiFetch<LlmInsightsResponse>(
+    `/api/sparks/${encodeURIComponent(sparkId)}/llm/insights?${params.toString()}`
+  );
 }
 
 /** Install the pinned spark-attic release after explicit user confirmation. */
