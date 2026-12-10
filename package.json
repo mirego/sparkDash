@@ -43,7 +43,7 @@
     "express": "^5.2.1",
     "mqtt": "^5.16.1",
     "undici": "^8.12.3",
-    "ws": "^8.21.0"
+    "ws": "^8.23.2"
   },
   "devDependencies": {
     "@dnd-kit/core": "^6.3.1",
