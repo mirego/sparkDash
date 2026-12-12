@@ -1,4 +1,4 @@
-import { benchId } from "../../constants";
+import { benchId, llmServerId } from "../../constants";
 import { BenchIcon } from "../bench/BenchIcon";
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
@@ -29,27 +29,10 @@ import { engineStateLabel } from "./llmEngineState";
 import { idleLabel, isLlmIdle } from "../../shared/llmIdle";
 import { InflightReqPills } from "../OverviewPage/SparkCard";
 import { formatSince } from "../../shared/formatSince";
+import { formatKvTokens } from "../../shared/formatBytes";
 import { measuredGenerationTps } from "../../shared/llmRate";
 import { ConversationList } from "./ConversationList";
 import { LlmCachePanel } from "./LlmCachePanel";
-
-interface LlmPanelProps {
-  llm: LlmMetrics | null;
-  sparkId: string;
-  /** Unit display name — lands on the benchmark share card. */
-  sparkName?: string;
-  llmPort: number;
-  llmHost: string | null;
-  lanIp: string;
-  llmPorts?: number[];
-  hasApiKey?: boolean;
-  /** Show "Copy image" in the benchmark dialogs (Settings, off by default). */
-  shareImage?: boolean;
-  onRemovePort?: (port: number) => void;
-  className?: string;
-  conversations?: ConversationRow[];
-  onAddHarness?: () => void;
-}
 
 const VLLM_METRIC_INFO = {
   kvCache:
@@ -80,18 +63,22 @@ const VLLM_METRIC_INFO = {
     "1 ÷ ITL p95 — tok/s implied by inter-token latency alone. When this and gen tok/s are both low, decode is expensive.",
 } as const;
 
-/** Compact token counts for the KV pool tile (883552 → 884k). */
-function formatKvTokens(n: number): string {
-  const abs = Math.abs(n);
-  if (abs >= 1_000_000) {
-    const v = Math.round((n / 1_000_000) * 10) / 10;
-    return `${Number.isInteger(v) ? v.toFixed(0) : v.toFixed(1)}M`;
-  }
-  if (abs >= 1000) {
-    const v = abs >= 10_000 ? Math.round(n / 1000) : Math.round((n / 1000) * 10) / 10;
-    return `${Number.isInteger(v) ? v.toFixed(0) : v.toFixed(1)}k`;
-  }
-  return Math.round(n).toLocaleString();
+interface LlmPanelProps {
+  llm: LlmMetrics | null;
+  sparkId: string;
+  /** Unit display name — lands on the benchmark share card. */
+  sparkName?: string;
+  llmPort: number;
+  llmHost: string | null;
+  lanIp: string;
+  llmPorts?: number[];
+  hasApiKey?: boolean;
+  /** Show "Copy image" in the benchmark dialogs (Settings, off by default). */
+  shareImage?: boolean;
+  onRemovePort?: (port: number) => void;
+  className?: string;
+  conversations?: ConversationRow[];
+  onAddHarness?: () => void;
 }
 
 function formatKvBytes(n: number): string {
@@ -566,7 +553,7 @@ export function LlmPanel({
 
   const fmtTps = (n: number) => (n >= 1000 ? Math.round(n).toLocaleString() : n.toFixed(1));
   const fmtAvg = (n: number) => (n >= 100 ? n.toFixed(0) : n.toFixed(1));
-  const isVllm = llm != null && (llm.backend === "vllm" || llm.backend === "q27" || llm.backend === "radiance" || llm.backend === "flare" || llm.backend === "locals" || llm.backend === "splash" || llm.backend === "ignis");
+  const isVllm = llm != null && (llm.backend === "vllm" || llm.backend === "q27" || llm.backend === "radiance" || llm.backend === "flare" || llm.backend === "locals" || llm.backend === "splash" || llm.backend === "ignis" || llm.backend === "infernix");
   // FreeToken reports KV use, active requests and a TTFT mean in /v1/stats; the tiles below are null-gated.
   const isFreeToken = llm?.backend === "freetoken";
   // Pico publishes the two request gauges on /metrics (pico-dgx-ds4 >= the /metrics front end); every
@@ -665,6 +652,21 @@ export function LlmPanel({
           )}
           <button
             type="button"
+            title={t("llm.openServerViewHelp")}
+            onClick={() =>
+              window.dispatchEvent(
+                new CustomEvent("sparkdash:navigate", {
+                  detail: { id: llmServerId(sparkId) },
+                })
+              )
+            }
+            className="btn btn--sm btn--ghost"
+          >
+            <BotIcon />
+            <span>{t("llm.openServerView")}</span>
+          </button>
+          <button
+            type="button"
             title={showSettings ? t("llm.done") : t("llm.settings.title")}
             onClick={() => {
               if (showSettings) {
@@ -735,6 +737,14 @@ export function LlmPanel({
               className="btn btn--sm"
             >
               TensorFold :8888
+            </button>
+            <button
+              type="button"
+              title={t("llm.settings.infernixPreset")}
+              onClick={() => setPortDraft("8080")}
+              className="btn btn--sm"
+            >
+              Infernix :8080
             </button>
           </div>
           <label className="sp-field">
@@ -1237,7 +1247,7 @@ export function LlmPanel({
               className="sp-tile"
               title={
                 llm?.totalOutputTokens != null && llm.totalOutputTokens > 0
-                  ? `${llm.totalOutputTokens.toLocaleString()} tokens · ${t("llm.engineGeneratedHelp")}`
+                  ? t("llm.engineGeneratedWithCount", { value: llm.totalOutputTokens.toLocaleString(), help: t("llm.engineGeneratedHelp") })
                   : t("llm.engineGeneratedHelp")
               }
             >

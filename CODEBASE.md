@@ -21,6 +21,7 @@ The package uses ESM throughout. `server/index.js` runs directly in Node and cre
 | `server/prices/` | Opt-in hosted-model price catalog and offline cache |
 | `server/apiKeys/`, `scripts/apikeys-bridge/` | Opt-in read-only API Keys views and the reference host bridge they call over a unix socket |
 | `server/attic/` | Confirmed spark-attic installation on Linux Sparks using a pinned installer and sudo; status collection remains in `collectors/AtticProbe.js` |
+| `server/training/`, `server/collectors/TrainingProgressCollector.js` | Opt-in JSON training-report provider, bounded snapshots and one authenticated read-only route; [report contract](server/training/README.md) |
 | `server/storage/` | Storage Manager: disk scans, Docker images, deletes. Shell programs in `scripts/`, path safety in `policy.js`, execution contexts (ssh / native-local / container-local) and the per-feature `supports()` table in `context.js`, what may start (one job per Spark, two scans per fleet) in `admission.js`, scan stop and reconcile rules in `scanJob.js` (unit-side lock and job records in `scripts/unit-state.sh`, stop in `scripts/job.sh`), the delete advisor's rules and known-place table in `advice.js` (pure; evidence from the read-only `scripts/advise.sh`, parsed by `parseAdviseOutput` in `commands.js`), routes under `/api/sparks/:id/storage` |
 | `src/api/` | API clients and browser-facing data types |
 | `src/hooks/` | Snapshot subscription, metric history and UI hooks |
@@ -32,6 +33,8 @@ The package uses ESM throughout. `server/index.js` runs directly in Node and cre
 | `homeassistant/` | Home Assistant custom component (Python) that polls a hub's `/api/sparks` endpoints; not run by `npm test`, only its docs are checked |
 
 Most API routes are inline in `server/index.js`; larger existing feature modules register their routes there. Snapshot payloads contain a list of self-contained units. Frontend history and summary views consume those shared records. A failure in one collector must not stop other units or the polling loop; missing measurement data must not be fabricated as observed zero.
+
+The optional JSON training module reads one `training-progress.json` directly in each explicit output root. `TRAINING_PROGRESS_ENABLED=1` enables its dedicated page and collector; without it no training probes run. The per-unit collector is in `server/collectors/`; the feature module owns one provider and `GET /api/training-progress` behind existing authentication. Worker timestamps bound freshness and retention; polling cannot make an old file live. Stages, counters and ETA come only from report fields. There is no framework-specific parsing, process inference or job control. See the module guide for limits and the synthetic example.
 
 ## Development and validation
 
@@ -71,3 +74,7 @@ Keep this overview synchronized when module boundaries, scripts, architecture or
 ## Apple Silicon units
 
 `kind: "mac"` selects `MacSystemCollector` (SSH) or `MacAgentCollector` (optional on-device agent). Missing temperatures and privileged power readings remain unavailable. `agents/macos/README.md` documents the read path, optional privileged collector and opt-in runtime control.
+
+## NAS units
+
+`kind: "nas"` is a GPU-less Linux NAS (Synology DSM, UGOS Pro, generic) on the shared unit model: the same `SystemCollector` Linux/SSH path provides CPU, memory, volumes and network, while the monitor skips the GPU domain entirely (metrics.gpu stays absent, never a failed probe or a fabricated zero) and defaults LLM monitoring off. `collectors/NasProbe.js` adds `metrics.nas` (platform, drives, md arrays, volumes, NUT UPS) from one read-only SSH survey on a slow per-unit poll (`spark.nas.drivePollSeconds`, else `POLL_INTERVAL_DRIVES`). DSM's own `/run/synostorage` records are preferred; hwmon, `/sys/block` and `smartctl -n standby` (root-denied smartctl is remembered, not retried) cover other platforms. Per-unit options are normalized by `normalizeNasOptions` in `SparkRegistry.js`; the NAS health rules (`nas-*` ids) live at the end of `health/HealthEvaluator.js`. The UPS's output power is whole-UPS and never enters fleet energy. Fields no read-only interface provides stay null and the UI shows Unknown. A NAS is read-only end to end: shutdown routes, `StorageManager.assertSupported` and the Tool Eval routes refuse `kind: "nas"`, and the UI hides those actions. The unified-memory (`nvidia-smi`) domain is skipped like the GPU domain. CPU power is reported as unavailable (0 / 0 with a `cpu.power` gap) and `registry.energySparkIds` leaves NAS units out of fleet energy. Option defaults and validation (`NAS_DEFAULTS`, `validateNasOptions`) live in `server/validate.js`.

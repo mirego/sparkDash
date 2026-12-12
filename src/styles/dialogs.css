@@ -280,6 +280,13 @@
   margin: 0 1.35rem 0.75rem;
 }
 
+.modal-sheet__pinned {
+  flex-shrink: 0;
+  padding: 0.75rem 1.35rem;
+  border-top: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
 .modal-sheet__footer,
 .bench-sheet__footer {
   display: flex;
@@ -342,6 +349,9 @@
 }
 .field-hint.is-ok {
   color: var(--color-success);
+}
+.field-hint.is-err {
+  color: var(--color-danger);
 }
 .field-input--mono {
   font-family: var(--font-mono, "Geist Mono", ui-monospace, monospace);
@@ -2500,4 +2510,27 @@
   color: var(--color-accent);
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+
+/* NAS monitoring options fields inside Add/Edit dialogs */
+.nas-options {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border);
+}
+.nas-options__title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text-strong);
+}
+.nas-options__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 10px;
+}
+.nas-options__grid-err {
+  grid-column: 1 / -1;
 }
