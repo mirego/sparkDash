@@ -8,7 +8,8 @@ import { useFleetAlerts } from "./hooks/useFleetAlerts";
 import { useBrowserAlerts } from "./hooks/useBrowserAlerts";
 import { useAppRoute, useRoute } from "./hooks/useRoute";
 import { useSmoothWheel } from "./hooks/useSmoothWheel";
-import { fetchSparks, reorderSparks, fetchSettings, fetchHealth } from "./api/client";
+import { fetchSparks, reorderSparks, fetchSettings, fetchHealth, fetchUpdateStatus } from "./api/client";
+import type { UpdateStatus } from "./api/types";
 import { AppSidebar } from "./components/shell/AppSidebar";
 import { MobileTabBar } from "./components/shell/MobileTabBar";
 import { InstallPrompt } from "./components/shell/InstallPrompt";
@@ -18,6 +19,14 @@ import { AddSparkDialog } from "./components/AddSparkDialog";
 import { EditSparkDialog } from "./components/EditSparkDialog";
 import { SparkPage } from "./components/SparkPage/SparkPage";
 import { HermesUpdateDialog } from "./components/SparkPage/HermesUpdateDialog";
+import { LlmServersPage } from "./components/LlmServersPage/LlmServersPage";
+import { LlmServerDetailPage } from "./components/LlmServersPage/LlmServerDetailPage";
+import {
+  UpdateAvailableDialog,
+  readDismissedVersion,
+  rememberDismissedVersion,
+  shouldOfferUpdate,
+} from "./components/UpdateAvailableDialog";
 import { OverviewPage } from "./components/OverviewPage/OverviewPage";
 import { ShowcasePage } from "./components/ShowcasePage/ShowcasePage";
 import { ShowcaseView } from "./components/ShowcasePage/ShowcaseView";
@@ -58,6 +67,10 @@ import {
   COST_ID,
   KIOSK_ID,
   API_KEYS_ID,
+  LLM_SERVERS_ID,
+  llmServerId,
+  llmServerIdOf,
+  TRAINING_ID,
   benchId,
   benchTypeOf,
   idToPath,
@@ -67,6 +80,7 @@ import {
 import { TokensPage } from "./components/TokensPage/TokensPage";
 import { CostPage } from "./components/CostPage/CostPage";
 import { ApiKeysPage } from "./components/ApiKeysPage/ApiKeysPage";
+import { TrainingPage } from "./components/TrainingPage/TrainingPage";
 import { EnergyPage } from "./components/EnergyPage/EnergyPage";
 import { TempsPage } from "./components/TempsPage/TempsPage";
 import { ActivityPage } from "./components/ActivityPage/ActivityPage";
@@ -96,7 +110,7 @@ function placeholderSnapshot(
     comfyPort?: number;
     tailscaleMonitoring?: boolean;
     atticMonitoring?: boolean;
-    kind?: "spark" | "host" | "mac";
+    kind?: "spark" | "host" | "mac" | "nas";
   }
 ): SparkSnapshot {
   const role =
@@ -228,6 +242,9 @@ function DashboardApp() {
   const [authMode, setAuthMode] = useState<AuthMode | null>(null);
   /** Version the running server reports; Settings falls back to this page's own build. */
   const [serverVersion, setServerVersion] = useState<string | null>(null);
+  /** Upstream comparison from the server; null until the one-shot request settles. */
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null);
+  const [showUpdate, setShowUpdate] = useState(false);
   const [actionError, setActionError] = useState<{
     kind: "settings" | "refresh" | "reorder";
     detail: string;
@@ -289,6 +306,7 @@ function DashboardApp() {
 
   const isOverview = activeId === OVERVIEW_ID;
   const apiKeysEnabled = settings?.apiKeysEnabled === true;
+  const trainingEnabled = settings?.trainingProgressEnabled === true;
   const onPage = isPageId(activeId);
   const benchType = benchTypeOf(activeId);
   const hideWorkers = settings?.hideWorkers ?? false;
@@ -359,6 +377,41 @@ function DashboardApp() {
         setServerVersion(null);
       });
   }, []);
+
+  // One request per load; the server caches upstream for six hours. Offline is
+  // silent — an update notice is never a reason to show an error. A tokened
+  // remote bind refuses the first request until the token dialog is answered,
+  // so the same request runs again when a token is stored.
+  useEffect(() => {
+    let cancelled = false;
+    const load = () => {
+      fetchUpdateStatus()
+        .then((status) => {
+          if (!cancelled) setUpdateStatus(status);
+        })
+        .catch(() => {
+          /* No notice without a definite answer. */
+        });
+    };
+    load();
+    const off = onTokenChange((token) => {
+      if (token) load();
+    });
+    return () => {
+      cancelled = true;
+      off();
+    };
+  }, []);
+
+  // Open once per upstream version per browser; the rail badge reopens it.
+  useEffect(() => {
+    if (shouldOfferUpdate(updateStatus, readDismissedVersion())) setShowUpdate(true);
+  }, [updateStatus]);
+
+  const closeUpdate = useCallback(() => {
+    setShowUpdate(false);
+    if (updateStatus?.latestVersion) rememberDismissedVersion(updateStatus.latestVersion);
+  }, [updateStatus]);
 
   const handleSettingsSaved = useCallback((s: Settings) => {
     setSettings(s);
@@ -483,7 +536,8 @@ function DashboardApp() {
   // The opt-in API Keys page does not exist while its setting is off: a deep link lands on Overview.
   useEffect(() => {
     if (settings && activeId === API_KEYS_ID && !apiKeysEnabled) navigate(OVERVIEW_ID);
-  }, [settings, activeId, apiKeysEnabled, navigate]);
+    if (settings && activeId === TRAINING_ID && !trainingEnabled) navigate(OVERVIEW_ID);
+  }, [settings, activeId, apiKeysEnabled, trainingEnabled, navigate]);
 
   const paletteCommands = useMemo<PaletteCommand[]>(() => {
     const cmds: PaletteCommand[] = [
@@ -491,6 +545,7 @@ function DashboardApp() {
     ];
     cmds.push(
       { id: "nav:tokens", group: t("commands.goTo"), label: t("nav.tokens"), hint: t("commands.page"), icon: <TokensIcon className="h-4 w-4" />, keywords: "Token totals llm tokens generated prompt cached usage", run: () => navigate(TOKENS_ID) },
+      { id: "nav:llm", group: t("commands.goTo"), label: t("nav.llmServers"), hint: t("commands.page"), icon: <BotIcon className="h-4 w-4" />, keywords: "LLM servers queue prefill decode cache KV tok/s engine models", run: () => navigate(LLM_SERVERS_ID) },
       { id: "nav:cost", group: t("commands.goTo"), label: t("nav.cost"), hint: t("commands.page"), icon: <CoinsIcon className="h-4 w-4" />, keywords: "Cost compare cost price money usd dollars api hosted opus sonnet gpt gemini compare", run: () => navigate(COST_ID) },
       { id: "nav:energy", group: t("commands.goTo"), label: t("nav.energy"), hint: t("commands.page"), icon: <BoltIcon className="h-4 w-4" />, keywords: "Fleet energy power kwh watts cost electricity", run: () => navigate(ENERGY_ID) },
       { id: "nav:temps", group: t("commands.goTo"), label: t("nav.temps"), hint: t("commands.page"), icon: <ThermometerIcon className="h-4 w-4" />, keywords: "Temps gpu temperature thermal temps heat cooling", run: () => navigate(TEMPS_ID) },
@@ -535,11 +590,14 @@ function DashboardApp() {
       { id: "act:settings", group: t("commands.actions"), label: t("commands.settings"), icon: <GearIcon className="h-4 w-4" />, keywords: "Open settings preferences density refresh", run: () => setShowSettings(true) },
       { id: "act:harness", group: t("commands.actions"), label: t("commands.harness"), icon: <BotIcon className="h-4 w-4" />, keywords: "Set up harness sessions occupancy openclaw opencode hermes oh-my-pi wizard", run: () => { setHarnessSparkId(undefined); setShowHarness(true); } }
     );
+    if (trainingEnabled) {
+      cmds.push({ id: "nav:training", group: t("commands.goTo"), label: t("nav.training"), hint: t("commands.page"), icon: <ListIcon className="h-4 w-4" />, keywords: "training evaluation progress stages", run: () => navigate(TRAINING_ID) });
+    }
     if (apiKeysEnabled) {
       cmds.push({ id: "nav:apikeys", group: t("commands.goTo"), label: t("nav.apiKeys"), hint: t("commands.page"), icon: <KeyIcon className="h-4 w-4" />, keywords: "api keys litellm virtual keys spend budget", run: () => navigate(API_KEYS_ID) });
     }
     return cmds;
-  }, [displaySparks, displayActive, navigate, toggleSidebar, t, benchLabels, apiKeysEnabled]);
+  }, [displaySparks, displayActive, navigate, toggleSidebar, t, benchLabels, apiKeysEnabled, trainingEnabled]);
 
   return (
     <div className="min-h-screen text-text">
@@ -559,6 +617,9 @@ function DashboardApp() {
           refreshInterval={refreshInterval}
           authMode={authMode}
           showApiKeys={apiKeysEnabled}
+          showTraining={trainingEnabled}
+          updateVersion={updateStatus?.updateAvailable ? updateStatus.latestVersion : null}
+          onOpenUpdate={() => setShowUpdate(true)}
         />
         <div className="side-strip" aria-hidden={!sideHidden}>
           <button type="button" className="icon-circle" onClick={toggleSidebar} tabIndex={sideHidden ? 0 : -1} title={t("nav.showSidebarTitle")} aria-label={t("nav.showSidebar")}>
@@ -588,6 +649,18 @@ function DashboardApp() {
             <button type="button" className="search-trigger" onClick={() => setShowPalette(true)} aria-label={t("nav.openSearch")}>
               <SearchIcon className="h-4 w-4" />
             </button>
+            {updateStatus?.updateAvailable && updateStatus.latestVersion ? (
+              <button
+                type="button"
+                className="topbar-update"
+                onClick={() => setShowUpdate(true)}
+                aria-label={t("update.badge", { version: updateStatus.latestVersion })}
+                title={t("update.badge", { version: updateStatus.latestVersion })}
+              >
+                <span className="topbar-update__dot" aria-hidden />
+                v{updateStatus.latestVersion}
+              </button>
+            ) : null}
             <ThemeSwitch />
           </header>
           <div className={`app-content${activeId === SHOWCASE_ID ? " app-content--wide" : ""}`}>
@@ -602,10 +675,24 @@ function DashboardApp() {
             <main key={chartTimeZone} className={telemetryStale || !connected ? "telemetry-stale" : undefined}>
               {activeId === TOKENS_ID ? (
                 <TokensPage sparks={displaySparks} onSelectSpark={navigate} />
+              ) : activeId === LLM_SERVERS_ID ? (
+                <LlmServersPage
+                  sparks={displaySparks}
+                  onSelectSpark={(id) => navigate(llmServerId(id))}
+                />
+              ) : llmServerIdOf(activeId) ? (
+                <LlmServerDetailPage
+                  sparkId={llmServerIdOf(activeId)!}
+                  sparks={displaySparks}
+                  onBack={() => navigate(LLM_SERVERS_ID)}
+                  onSelectSpark={navigate}
+                />
               ) : activeId === COST_ID ? (
                 <CostPage />
               ) : activeId === API_KEYS_ID ? (
                 apiKeysEnabled ? <ApiKeysPage /> : null
+              ) : activeId === TRAINING_ID ? (
+                trainingEnabled ? <TrainingPage /> : null
               ) : activeId === ENERGY_ID ? (
                 <EnergyPage sparks={displaySparks} settings={settings} onSelectSpark={navigate} />
               ) : activeId === TEMPS_ID ? (
@@ -681,10 +768,12 @@ function DashboardApp() {
         onAdd={() => setShowAdd(true)}
         onOpenSettings={() => setShowSettings(true)}
         showApiKeys={apiKeysEnabled}
+        showTraining={trainingEnabled}
       />
       <InstallPrompt />
       <CommandPalette open={showPalette} onClose={() => setShowPalette(false)} commands={paletteCommands} />
       <HermesUpdateDialog />
+      <UpdateAvailableDialog status={updateStatus} open={showUpdate} onClose={closeUpdate} />
       <AddSparkDialog
         open={showAdd}
         onClose={() => setShowAdd(false)}
